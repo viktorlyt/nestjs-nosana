@@ -14,7 +14,7 @@ A NestJS module for running open AI models on [Nosana](https://nosana.com) GPUs.
 - read the credit balance;
 - create a deployment of an open LLM from a Nosana template (default: `qwen-9b`, Ollama with Qwen 3.5 9B);
 - get the deployment status and endpoint, and wait until the model is ready;
-- send chat requests to the model (OpenAI-compatible `/v1/chat/completions`);
+- send chat requests to the model (OpenAI-compatible `/v1/chat/completions`), or request structured JSON through Ollama's native `/api/chat`;
 - stop the deployment.
 
 Every deployment uses the SIMPLE strategy with a timeout (default 60 minutes, minimum 50). If the app forgets to stop the GPU, Nosana stops it when the timeout is reached.
@@ -141,30 +141,51 @@ The unit tests mock the Nosana API and HTTP calls. They do not spend credits.
 
 ## Live run
 
-Ran on 2026-12-30 on a real Nosana GPU. Details and full output: [docs/live-run.md](docs/live-run.md).
+Latest run on 2026-12-30, on a real Nosana GPU, with structured JSON output. Details, full output, and the earlier first run: [docs/live-run.md](docs/live-run.md).
 
 - GPU: NVIDIA 3080 market, $0.0873 per hour, chosen automatically as the cheapest premium market with enough GPU memory.
 - Model: `qwen3.5:9b` from the Nosana `qwen-9b` template (Ollama).
-- Startup: 135 seconds from `POST /deployments` until the model answered.
-- `POST /extract`: 2 of 3 sample documents returned correct JSON. `sample-invoice-1` took 98.8 s (first request), `sample-invoice-3` took 42.5 s. `sample-invoice-2` failed because the model answer was not valid JSON.
-- Cost: $0.088 in credits.
-- The deployment was stopped right after the test. Status STOPPED, 0 active jobs.
+- Startup: 202 seconds from `POST /deployments` until the model answered.
+- `POST /extract`: all 3 sample documents returned valid JSON on the first attempt. The first request took 79.5 s; the next two took 5.3 s each.
+- Cost: Nosana reserved $0.088 at the start and refunds the unused part later. The estimated cost for about 5 minutes is $0.007.
+- The deployment was stopped right after the test. All deployments are STOPPED with 0 active jobs.
 
-`POST /extract` with `{ "sample": "sample-invoice-1" }` returned:
+| Sample | HTTP status | Result | Request time | Model time | Attempts | Prompt / completion tokens |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| sample-invoice-1 | 200 | All main fields and line items correct | 79.5 s | 79.2 s | 1 | 342 / 254 |
+| sample-invoice-2 | 200 | All main fields and line items correct | 5.3 s | 4.5 s | 1 | 258 / 232 |
+| sample-invoice-3 | 200 | All main fields and line items correct | 5.3 s | 4.4 s | 1 | 294 / 236 |
+
+`POST /extract` with `{ "sample": "sample-invoice-2" }` returned:
 
 ```json
 {
-  "vendor": "NORTHWIND PAPER SUPPLY",
-  "invoiceNumber": "NW-1042",
-  "date": "2026-11-03",
-  "currency": "CAD",
-  "subtotal": 160.5,
-  "tax": 8.03,
-  "total": 168.53,
+  "vendor": "BLUE HERON CAFE",
+  "invoiceNumber": "7781",
+  "date": "2026-12-12",
+  "currency": "USD",
+  "subtotal": 19.25,
+  "tax": null,
+  "total": 19.25,
   "lineItems": [
-    { "description": "A4 copy paper, box of 5", "quantity": 3, "unitPrice": 24.5, "amount": 73.5 },
-    { "description": "Black ink cartridge", "quantity": 2, "unitPrice": 31, "amount": 62 },
-    { "description": "Sticky notes, pack of 12", "quantity": 4, "unitPrice": 6.25, "amount": 25 }
+    {
+      "description": "Latte",
+      "quantity": 2,
+      "unitPrice": 5.5,
+      "amount": 11
+    },
+    {
+      "description": "Blueberry muffin",
+      "quantity": 1,
+      "unitPrice": 3.75,
+      "amount": 3.75
+    },
+    {
+      "description": "Orange juice",
+      "quantity": 1,
+      "unitPrice": 4.5,
+      "amount": 4.5
+    }
   ]
 }
 ```

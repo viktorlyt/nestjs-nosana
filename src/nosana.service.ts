@@ -34,17 +34,60 @@ function parseVramGb(v: string | null): number | null {
   return (m[2] || 'GB').toUpperCase() === 'MB' ? n / 1024 : n;
 }
 
-/** Pull a JSON object out of a model answer (handles ```json fences and <think> blocks). */
+/** Find the first complete JSON object in a text. Braces inside strings are ignored. */
+function findJsonObject(t: string): string | null {
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < t.length; j++) {
+      const c = t[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (c === '\\') escaped = true;
+        else if (c === '"') inString = false;
+      } else if (c === '"') inString = true;
+      else if (c === '{') depth++;
+      else if (c === '}') {
+        depth--;
+        if (depth === 0) {
+          const candidate = t.slice(i, j + 1);
+          try {
+            JSON.parse(candidate);
+            return candidate;
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Pull a JSON value out of a model answer (handles code fences and <think> blocks). */
 export function extractJson(text: string): unknown {
-  let t = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(t);
+  let t = String(text ?? '');
+  t = t.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  // Some chat templates omit the opening <think> tag but keep the closing one.
+  const close = t.toLowerCase().lastIndexOf('</think>');
+  if (close >= 0) t = t.slice(close + '</think>'.length);
+  // An unclosed <think> block means the model stopped while still reasoning.
+  const open = t.toLowerCase().indexOf('<think>');
+  if (open >= 0) t = t.slice(0, open);
+  t = t.trim();
+  const fence = /```(?:json|JSON)?\s*([\s\S]*?)```/.exec(t);
   if (fence) t = fence[1].trim();
+  else t = t.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   try {
     return JSON.parse(t);
   } catch {
-    const start = t.indexOf('{');
-    const end = t.lastIndexOf('}');
-    if (start >= 0 && end > start) return JSON.parse(t.slice(start, end + 1));
+    // Do not turn a JSON array into its first element.
+    if (!t.startsWith('[')) {
+      const found = findJsonObject(t);
+      if (found) return JSON.parse(found);
+    }
     throw new NosanaError('The model answer is not valid JSON');
   }
 }
@@ -341,20 +384,56 @@ export class NosanaService {
     if (opts.temperature !== undefined) body.temperature = opts.temperature;
     if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
     if (opts.json) body.response_format = { type: 'json_object' };
-
-    let res: Response;
-    try {
-      res = await fetch(base + '/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000),
-      });
-    } catch (err) {
-      throw this.wrap('chat request', err);
+    if (opts.jsonSchema) {
+      body.response_format = {
+        type: 'json_schema',
+        json_schema: { name: 'extraction', schema: opts.jsonSchema, strict: true },
+      };
     }
-    const text = await res.text();
-    if (!res.ok) throw new NosanaError(`Chat request failed (HTTP ${res.status}): ${text.slice(0, 300)}`, res.status);
+    if (opts.think !== undefined) body.reasoning_effort = opts.think ? 'medium' : 'none';
+
+    const post = async (path: string, payload: Record<string, unknown>): Promise<{ res: Response; text: string }> => {
+      try {
+        const res = await fetch(base + path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000),
+        });
+        return { res, text: await res.text() };
+      } catch (err) {
+        throw this.wrap('chat request', err);
+      }
+    };
+
+    let response: { res: Response; text: string } | undefined;
+    let native = false;
+    if (opts.jsonSchema && !opts.openaiCompatible) {
+      const options: Record<string, unknown> = {};
+      if (opts.temperature !== undefined) options.temperature = opts.temperature;
+      if (opts.maxTokens !== undefined) options.num_predict = opts.maxTokens;
+      const nativeBody: Record<string, unknown> = {
+        model: body.model,
+        messages: opts.messages,
+        stream: false,
+        format: opts.jsonSchema,
+        options,
+      };
+      if (opts.think !== undefined) nativeBody.think = opts.think;
+      response = await post('/api/chat', nativeBody);
+      native = true;
+      // vLLM and other OpenAI-compatible servers have no /api/chat.
+      // Ollama also returns 400 if the model does not support the thinking option.
+      if ([400, 404, 405, 501].includes(response.res.status)) {
+        native = false;
+        response = undefined;
+        if (opts.think !== undefined) delete body.reasoning_effort;
+      }
+    }
+    if (!response) response = await post('/v1/chat/completions', body);
+
+    const { res, text } = response;
+    if (!res.ok) throw new NosanaError('Chat request failed (HTTP ' + res.status + '): ' + text.slice(0, 300), res.status);
     let data: any;
     try {
       data = JSON.parse(text);
@@ -363,12 +442,18 @@ export class NosanaService {
     }
     const content = data?.choices?.[0]?.message?.content ?? data?.message?.content ?? '';
     const u = data?.usage;
+    let usage: ChatResult['usage'] = u
+      ? { promptTokens: u.prompt_tokens, completionTokens: u.completion_tokens, totalTokens: u.total_tokens }
+      : null;
+    if (native && (data?.prompt_eval_count !== undefined || data?.eval_count !== undefined)) {
+      const promptTokens = Number(data.prompt_eval_count ?? 0);
+      const completionTokens = Number(data.eval_count ?? 0);
+      usage = { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
+    }
     return {
       content: String(content),
       model: data?.model ?? model ?? null,
-      usage: u
-        ? { promptTokens: u.prompt_tokens, completionTokens: u.completion_tokens, totalTokens: u.total_tokens }
-        : null,
+      usage,
       raw: data,
     };
   }

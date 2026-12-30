@@ -119,6 +119,12 @@ export interface ChatOptions {
   maxTokens?: number;
   /** Ask the model to answer with a JSON object. */
   json?: boolean;
+  /** Ask for JSON that matches this schema. Uses Ollama native /api/chat, with an OpenAI-compatible fallback. */
+  jsonSchema?: Record<string, unknown>;
+  /** With jsonSchema, use the OpenAI-compatible endpoint instead of Ollama native /api/chat. */
+  openaiCompatible?: boolean;
+  /** Turn model thinking on or off for models that support it. */
+  think?: boolean;
   /** Request timeout in milliseconds. Default: 120 seconds. */
   timeoutMs?: number;
 }

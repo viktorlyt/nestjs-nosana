@@ -1,64 +1,12 @@
 import { BadRequestException, Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
-import { DeploymentInfo, extractJson, NosanaService } from 'nestjs-nosana';
+import { DeploymentInfo, NosanaService } from 'nestjs-nosana';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
+import { extractInvoice } from './invoice';
 
-export interface InvoiceLineItem {
-  description: string | null;
-  quantity: number | null;
-  unitPrice: number | null;
-  amount: number | null;
-}
-
-export interface InvoiceFields {
-  vendor: string | null;
-  invoiceNumber: string | null;
-  date: string | null;
-  currency: string | null;
-  subtotal: number | null;
-  tax: number | null;
-  total: number | null;
-  lineItems: InvoiceLineItem[];
-}
-
-const SYSTEM_PROMPT = `You extract data from invoices and receipts. Answer with one JSON object only, no explanation.
-The JSON must have exactly these keys:
-{"vendor": string|null, "invoiceNumber": string|null, "date": string|null, "currency": string|null, "subtotal": number|null, "tax": number|null, "total": number|null, "lineItems": [{"description": string, "quantity": number|null, "unitPrice": number|null, "amount": number|null}]}
-Rules: date in YYYY-MM-DD format if possible. currency as a 3-letter code such as CAD, USD, EUR. Numbers as numbers, not strings. Use null when a value is not in the text.`;
+export * from './invoice';
 
 const SAMPLES_DIR = join(__dirname, '..', 'samples');
-
-function num(v: unknown): number | null {
-  if (v === null || v === undefined || v === '') return null;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-  const n = Number(String(v).replace(/[^\d.-]/g, ''));
-  return Number.isFinite(n) ? n : null;
-}
-function str(v: unknown): string | null {
-  if (v === null || v === undefined) return null;
-  const s = String(v).trim();
-  return s ? s : null;
-}
-
-export function normalizeInvoice(raw: any): InvoiceFields {
-  const o = raw && typeof raw === 'object' ? raw : {};
-  const items = Array.isArray(o.lineItems ?? o.line_items) ? (o.lineItems ?? o.line_items) : [];
-  return {
-    vendor: str(o.vendor),
-    invoiceNumber: str(o.invoiceNumber ?? o.invoice_number),
-    date: str(o.date),
-    currency: str(o.currency)?.toUpperCase() ?? null,
-    subtotal: num(o.subtotal),
-    tax: num(o.tax),
-    total: num(o.total),
-    lineItems: items.map((it: any) => ({
-      description: str(it?.description),
-      quantity: num(it?.quantity),
-      unitPrice: num(it?.unitPrice ?? it?.unit_price),
-      amount: num(it?.amount),
-    })),
-  };
-}
 
 @Injectable()
 export class ExtractService implements OnApplicationShutdown {
@@ -146,24 +94,18 @@ export class ExtractService implements OnApplicationShutdown {
 
     const t0 = Date.now();
     try {
-      const answer = await this.nosana.chat(deploymentId, {
-        json: true,
-        temperature: 0,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: text },
-        ],
-      });
-      const fields = normalizeInvoice(extractJson(answer.content));
+      const result = await extractInvoice(this.nosana, deploymentId, text);
       return {
         deploymentId,
-        model: answer.model,
+        model: result.answer.model,
         startedDeploymentForThisRequest: startedHere,
         startupSeconds,
         inferenceMs: Date.now() - t0,
-        usage: answer.usage,
-        fields,
-        rawAnswer: answer.content,
+        attempts: result.attempts,
+        retryReason: result.retryReason,
+        usage: result.usage,
+        fields: result.fields,
+        rawAnswer: result.answer.content,
       };
     } finally {
       if (startedHere) {
