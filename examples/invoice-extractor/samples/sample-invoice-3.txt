@@ -1,0 +1,13 @@
+SAMPLE DATA - NOT A REAL INVOICE
+
+Invoice
+From: Maple Leaf Bike Repair (sample)
+Invoice date: October 21, 2026
+Invoice no: ML-309
+
+Item                          Hours/Qty    Rate      Amount
+Tune-up, city bike                   1    65.00      65.00
+Brake pads replacement               2    18.00      36.00
+Inner tube                           1    12.50      12.50
+
+Amount due:  EUR 113.50

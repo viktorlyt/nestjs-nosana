@@ -1,0 +1,50 @@
+{
+  "name": "nestjs-nosana",
+  "version": "0.1.0",
+  "description": "NestJS module for running open models on Nosana GPUs (prototype for a Nosana grant application)",
+  "license": "MIT",
+  "author": "Viktor Lytvynenko",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/viktorlyt/nestjs-nosana.git"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.18.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"examples/invoice-extractor/src/**/*.ts\"",
+    "example:build": "npm --prefix examples/invoice-extractor run build",
+    "example:start": "npm --prefix examples/invoice-extractor run start",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^10.0.0 || ^11.0.0 || ^12.0.0",
+    "@nestjs/core": "^10.0.0 || ^11.0.0 || ^12.0.0",
+    "reflect-metadata": "^0.2.0",
+    "rxjs": "^7.8.0"
+  },
+  "dependencies": {
+    "@nosana/api": "^3.2.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@nestjs/common": "^12.8.0",
+    "@nestjs/core": "^12.8.0",
+    "@nestjs/platform-express": "^12.8.0",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
+  }
+}

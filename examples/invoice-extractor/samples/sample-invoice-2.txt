@@ -1,0 +1,13 @@
+SAMPLE DATA - NOT A REAL RECEIPT
+
+BLUE HERON CAFE (sample)
+Receipt #7781
+2026-12-12  08:41
+
+2 x Latte                      11.00
+1 x Blueberry muffin           3.75
+1 x Orange juice               4.50
+
+TOTAL                          19.25 USD
+Paid by card
+Thank you!

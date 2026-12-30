@@ -1,0 +1,11 @@
+services:
+  invoice-extractor:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      NOSANA_API_KEY: ${NOSANA_API_KEY:?Set NOSANA_API_KEY in .env}
+      NOSANA_MARKET: ${NOSANA_MARKET:-auto}
+      NOSANA_TEMPLATE: ${NOSANA_TEMPLATE:-qwen-9b}
+      NOSANA_TIMEOUT_MINUTES: ${NOSANA_TIMEOUT_MINUTES:-60}
+    stop_grace_period: 30s
